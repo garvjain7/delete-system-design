@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Why Delete Is Hard — System Design</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:#0a0f1e; --surface:#111827; --surface2:#1a2235; --border:rgba(255,255,255,0.08); --border2:rgba(255,255,255,0.14);
+  --text:#f1f5f9; --muted:#94a3b8; --faint:#475569;
+  --blue:#3b82f6; --blue-dim:rgba(59,130,246,0.12); --blue-glow:rgba(59,130,246,0.25);
+  --amber:#f59e0b; --amber-dim:rgba(245,158,11,0.12);
+  --red:#ef4444; --red-dim:rgba(239,68,68,0.12);
+  --green:#10b981; --green-dim:rgba(16,185,129,0.12);
+  --purple:#8b5cf6; --purple-dim:rgba(139,92,246,0.12);
+  --orange:#f97316; --orange-dim:rgba(249,115,22,0.12);
+  --mono:'JetBrains Mono',monospace; --sans:'Inter',sans-serif;
+}
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{font-family:var(--sans);background:var(--bg);color:var(--text);min-height:100vh;line-height:1.6;-webkit-font-smoothing:antialiased}
+
+nav{position:sticky;top:0;z-index:100;background:rgba(10,15,30,0.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);padding:0 2rem;display:flex;align-items:center;justify-content:space-between;height:56px}
+.nav-brand{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--text);text-decoration:none;flex-shrink:0}
+.nav-brand-icon{width:28px;height:28px;border-radius:6px;background:var(--red-dim);border:1px solid rgba(239,68,68,0.3);display:flex;align-items:center;justify-content:center;font-size:14px}
+.nav-links{display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none}
+.nav-links::-webkit-scrollbar{display:none}
+.nav-link{padding:6px 12px;font-size:13px;font-weight:500;color:var(--muted);background:transparent;border:none;border-radius:6px;cursor:pointer;white-space:nowrap;transition:color .15s,background .15s;font-family:var(--sans)}
+.nav-link:hover{color:var(--text);background:rgba(255,255,255,0.05)}
+.nav-link.active{color:var(--blue);background:var(--blue-dim)}
+.nav-badge{display:inline-block;margin-left:6px;padding:1px 6px;font-size:10px;font-weight:600;border-radius:999px;background:var(--red-dim);color:var(--red);border:1px solid rgba(239,68,68,0.2);vertical-align:middle}
+
+.hero{padding:5rem 2rem 4rem;text-align:center;position:relative;overflow:hidden;border-bottom:1px solid var(--border)}
+.hero::before{content:'';position:absolute;top:-60px;left:50%;transform:translateX(-50%);width:600px;height:300px;background:radial-gradient(ellipse,rgba(239,68,68,0.1) 0%,transparent 70%);pointer-events:none}
+.hero-eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:1.5rem;padding:4px 12px;border:1px solid var(--border2);border-radius:999px;background:var(--surface)}
+.hero-title{font-size:clamp(36px,6vw,72px);font-weight:600;line-height:1.1;letter-spacing:-.03em;margin-bottom:1.25rem}
+.delete-word{display:inline-block;position:relative;padding:4px 18px;border-radius:8px;background:var(--red-dim);border:1px solid rgba(239,68,68,0.3);color:var(--red);font-family:var(--mono);animation:dpulse 3s ease-in-out infinite;cursor:not-allowed}
+@keyframes dpulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}50%{box-shadow:0 0 20px 4px rgba(239,68,68,0.15)}}
+.hero-sub{font-size:17px;color:var(--muted);max-width:580px;margin:0 auto 2rem;line-height:1.7}
+.hero-stats{display:flex;align-items:center;justify-content:center;gap:2rem;flex-wrap:wrap}
+.hero-stat{text-align:center}
+.hero-stat-num{font-size:28px;font-weight:600;display:block;letter-spacing:-.02em}
+.hero-stat-label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.hero-divider{width:1px;height:36px;background:var(--border2)}
+
+main{max-width:1000px;margin:0 auto;padding:2.5rem 2rem 4rem}
+.tab-content{display:none}
+.tab-content.active{display:block}
+
+.section-header{margin-bottom:2rem;padding-bottom:1.25rem;border-bottom:1px solid var(--border)}
+.section-tag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:3px 10px;border-radius:4px;margin-bottom:.75rem}
+.tag-red{background:var(--red-dim);color:var(--red);border:1px solid rgba(239,68,68,0.2)}
+.tag-blue{background:var(--blue-dim);color:var(--blue);border:1px solid rgba(59,130,246,0.2)}
+.tag-amber{background:var(--amber-dim);color:var(--amber);border:1px solid rgba(245,158,11,0.2)}
+.tag-green{background:var(--green-dim);color:var(--green);border:1px solid rgba(16,185,129,0.2)}
+.tag-purple{background:var(--purple-dim);color:var(--purple);border:1px solid rgba(139,92,246,0.2)}
+.tag-orange{background:var(--orange-dim);color:var(--orange);border:1px solid rgba(249,115,22,0.2)}
+.section-header h2{font-size:24px;font-weight:600;letter-spacing:-.02em;margin-bottom:.4rem}
+.section-header p{font-size:15px;color:var(--muted);max-width:640px}
+
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:1.5rem}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+@media(max-width:680px){.grid2{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.25rem}
+.card h3{font-size:14px;font-weight:600;margin-bottom:1rem;color:var(--text)}
+.card-accent-red{border-left:3px solid var(--red)}
+.card-accent-blue{border-left:3px solid var(--blue)}
+.card-accent-green{border-left:3px solid var(--green)}
+.card-accent-amber{border-left:3px solid var(--amber)}
+.card-accent-purple{border-left:3px solid var(--purple)}
+.card-accent-orange{border-left:3px solid var(--orange)}
+
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.04em}
+.badge-red{background:var(--red-dim);color:var(--red);border:1px solid rgba(239,68,68,0.2)}
+.badge-amber{background:var(--amber-dim);color:var(--amber);border:1px solid rgba(245,158,11,0.2)}
+.badge-green{background:var(--green-dim);color:var(--green);border:1px solid rgba(16,185,129,0.2)}
+.badge-blue{background:var(--blue-dim);color:var(--blue);border:1px solid rgba(59,130,246,0.2)}
+.badge-orange{background:var(--orange-dim);color:var(--orange);border:1px solid rgba(249,115,22,0.2)}
+
+.timeline{position:relative;padding-left:20px}
+.timeline::before{content:'';position:absolute;left:6px;top:6px;bottom:6px;width:1px;background:var(--border2)}
+.tl-item{position:relative;margin-bottom:1rem}
+.tl-dot{position:absolute;left:-18px;top:5px;width:8px;height:8px;border-radius:50%;border:1.5px solid}
+.tl-dot.red{background:var(--red-dim);border-color:var(--red)}
+.tl-dot.amber{background:var(--amber-dim);border-color:var(--amber)}
+.tl-dot.green{background:var(--green-dim);border-color:var(--green)}
+.tl-dot.blue{background:var(--blue-dim);border-color:var(--blue)}
+.tl-dot.gray{background:var(--surface2);border-color:var(--faint)}
+.tl-label{font-size:13px;font-weight:600;color:var(--text);margin-bottom:2px}
+.tl-sub{font-size:12px;color:var(--muted);line-height:1.5}
+
+.code{font-family:var(--mono);font-size:12px;line-height:1.9;background:#050810;border:1px solid var(--border);border-radius:10px;padding:1.25rem 1.5rem;overflow-x:auto;color:#e2e8f0}
+.kw{color:var(--blue)} .cm{color:var(--faint);font-style:italic} .st{color:var(--green)} .nm{color:var(--amber)}
+
+.infobox{border-radius:10px;padding:1rem 1.25rem;margin:1.25rem 0;border:1px solid;font-size:13px;line-height:1.7}
+.infobox-red{background:var(--red-dim);border-color:rgba(239,68,68,0.25);color:#fca5a5}
+.infobox-amber{background:var(--amber-dim);border-color:rgba(245,158,11,0.25);color:#fcd34d}
+.infobox-green{background:var(--green-dim);border-color:rgba(16,185,129,0.25);color:#6ee7b7}
+.infobox-blue{background:var(--blue-dim);border-color:rgba(59,130,246,0.25);color:#93c5fd}
+.infobox-orange{background:var(--orange-dim);border-color:rgba(249,115,22,0.25);color:#fdba74}
+.infobox strong{font-weight:600;display:block;margin-bottom:4px}
+
+.risk-row{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.risk-row:last-child{border-bottom:none}
+.risk-icon{font-size:18px;flex-shrink:0;line-height:1;margin-top:1px}
+.risk-label{font-size:13px;font-weight:600;color:var(--text);margin-bottom:3px}
+.risk-desc{font-size:12px;color:var(--muted);line-height:1.6}
+
+.cascade-box{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text);margin:4px 0;background:var(--surface2)}
+.cascade-box.hi{border-color:rgba(59,130,246,0.4);background:var(--blue-dim)}
+.cascade-box.del{border-color:rgba(239,68,68,0.3);background:var(--red-dim);color:#fca5a5}
+.cascade-box.async{border-style:dashed;color:var(--muted)}
+.cascade-indent{margin-left:28px;border-left:1px dashed var(--border2);padding-left:12px}
+
+.demo{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.25rem;margin:1.5rem 0}
+.demo-title{font-size:13px;font-weight:600;margin-bottom:4px}
+.demo-sub{font-size:12px;color:var(--muted);margin-bottom:1rem}
+.demo-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1rem}
+.btn{padding:7px 16px;font-size:12px;font-weight:500;font-family:var(--sans);border-radius:7px;border:1px solid var(--border2);background:var(--surface2);color:var(--text);cursor:pointer;transition:all .15s}
+.btn:hover{background:rgba(255,255,255,0.07);border-color:rgba(255,255,255,0.2)}
+.btn-danger{border-color:rgba(239,68,68,0.4);color:var(--red);background:var(--red-dim)}
+.btn-danger:hover{background:rgba(239,68,68,0.2)}
+.btn-success{border-color:rgba(16,185,129,0.4);color:var(--green);background:var(--green-dim)}
+.btn-success:hover{background:rgba(16,185,129,0.2)}
+.demo-output{font-family:var(--mono);font-size:12px;line-height:1.8;padding:12px 14px;border-radius:8px;background:#050810;border:1px solid var(--border);color:var(--muted);min-height:48px;white-space:pre-wrap}
+.ok{color:var(--green)} .warn{color:var(--amber)} .err{color:var(--red)} .info{color:var(--blue)}
+
+.slider-row{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+input[type=range]{flex:1;height:4px;border-radius:2px;background:var(--surface2);border:1px solid var(--border2);outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--blue);cursor:pointer;border:2px solid var(--bg);box-shadow:0 0 0 2px var(--blue-glow)}
+.slider-val{font-family:var(--mono);font-size:13px;font-weight:500;color:var(--text);min-width:28px;text-align:right}
+
+.ref-table{width:100%;border-collapse:collapse;font-size:12px}
+.ref-table th{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:10px 14px;text-align:left;border-bottom:1px solid var(--border);background:var(--surface2)}
+.ref-table td{padding:10px 14px;border-bottom:1px solid var(--border);color:var(--muted);vertical-align:top;line-height:1.5}
+.ref-table td:first-child{font-weight:600;color:var(--text);font-family:var(--mono);font-size:11px}
+.ref-table tr:last-child td{border-bottom:none}
+
+.option-card{padding:1rem 1.25rem;border-radius:10px;border:1px solid var(--border);background:var(--surface2);margin-bottom:10px}
+.option-card.rec{border-color:rgba(59,130,246,0.4);background:var(--blue-dim)}
+.option-label{font-size:13px;font-weight:600;margin-bottom:4px}
+.option-desc{font-size:12px;color:var(--muted);line-height:1.6}
+.option-card.rec .option-desc{color:#93c5fd}
+
+.svg-wrap{margin:1.5rem 0;overflow-x:auto}
+.section-block{margin:1.75rem 0}
+
+footer{border-top:1px solid var(--border);padding:2.5rem 2rem;text-align:center;background:var(--surface)}
+.footer-inner{max-width:1000px;margin:0 auto}
+.footer-title{font-size:14px;font-weight:600;margin-bottom:.4rem}
+.footer-sub{font-size:13px;color:var(--muted);margin-bottom:1.5rem}
+.footer-links{display:flex;gap:1.5rem;justify-content:center;flex-wrap:wrap}
+.footer-link{font-size:12px;color:var(--faint);cursor:pointer;text-decoration:none;transition:color .15s}
+.footer-link:hover{color:var(--blue)}
+.footer-copy{margin-top:1.5rem;font-size:12px;color:var(--faint)}
+</style>
+</head>
+<body>
+
+<nav>
+  <a class="nav-brand" href="#">
+    <div class="nav-brand-icon">🗑</div>
+    Delete System Design
+  </a>
+  <div class="nav-links">
+    <button class="nav-link active" onclick="showTab('t1',this)">Hard vs Soft<span class="nav-badge">Start</span></button>
+    <button class="nav-link" onclick="showTab('t2',this)">FK Strategies</button>
+    <button class="nav-link" onclick="showTab('t3',this)">Cascade</button>
+    <button class="nav-link" onclick="showTab('t4',this)">Retention Window</button>
+    <button class="nav-link" onclick="showTab('t5',this)">Distributed Systems</button>
+    <button class="nav-link" onclick="showTab('t6',this)">Restore</button>
+    <button class="nav-link" onclick="showTab('t7',this)">Concurrency</button>
+    <button class="nav-link" onclick="showTab('t8',this)">GDPR & Analytics</button>
+  </div>
+</nav>
+
+<div class="hero">
+  <div class="hero-eyebrow">⚠ System Design Deep Dive</div>
+  <h1 class="hero-title">
+    Why <span class="delete-word">DELETE</span> is<br>deceptively hard
+  </h1>
+  <p class="hero-sub">
+    Deleting a record looks like one operation. In reality it is a distributed state change that touches your database, object storage, cache, search indexes, message queues, and external systems — with no shared transaction across any of them.
+  </p>
+  <div class="hero-stats">
+    <div class="hero-stat">
+      <span class="hero-stat-num" style="color:var(--red)">8</span>
+      <span class="hero-stat-label">Problem areas</span>
+    </div>
+    <div class="hero-divider"></div>
+    <div class="hero-stat">
+      <span class="hero-stat-num" style="color:var(--amber)">4</span>
+      <span class="hero-stat-label">FK strategies</span>
+    </div>
+    <div class="hero-divider"></div>
+    <div class="hero-stat">
+      <span class="hero-stat-num" style="color:var(--blue)">0</span>
+      <span class="hero-stat-label">Shared transactions</span>
+    </div>
+    <div class="hero-divider"></div>
+    <div class="hero-stat">
+      <span class="hero-stat-num" style="color:var(--orange)">GDPR</span>
+      <span class="hero-stat-label">Legal dimension</span>
+    </div>
+  </div>
+</div>
+
+<main>
+
+<!-- TAB 1: Hard vs Soft -->
+<div class="tab-content active" id="t1">
+  <div class="section-header">
+    <div class="section-tag tag-red">Core concept</div>
+    <h2>Hard delete vs soft delete</h2>
+    <p>The first design decision — and the one everything else depends on. Each approach creates a completely different set of problems downstream.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-red">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
+        <h3>Hard delete</h3><span class="badge badge-red">Physically removed</span>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Row is gone from the database permanently. Simple at the DB level — catastrophic in every system that depended on it.</p>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">No audit trail</div><div class="tl-sub">Who deleted what and when is unrecoverable unless you maintain a separate log</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Foreign key violations</div><div class="tl-sub">Any table referencing this row breaks — orders, comments, logs, activity feeds</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Analytics gaps</div><div class="tl-sub">Historical aggregates that included this record become permanently incorrect</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Race conditions</div><div class="tl-sub">Another process holding this ID in memory tries to use it after the row is gone</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">GDPR conflict</div><div class="tl-sub">Hard deleting a user may break referential integrity in audit logs you are legally required to keep</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-amber">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
+        <h3>Soft delete</h3><span class="badge badge-amber">Row stays, marked deleted</span>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Add a <code style="font-family:var(--mono);font-size:11px;color:var(--blue)">deleted_at</code> or <code style="font-family:var(--mono);font-size:11px;color:var(--blue)">status</code> column. Keeps audit trail, FK integrity, and enables restore. Introduces its own set of problems.</p>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Every query must filter</div><div class="tl-sub">One missed WHERE clause leaks deleted records into user-facing responses</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Unique constraints break</div><div class="tl-sub">Deleted rows still occupy the constraint — a new user can't reuse a deleted username</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Index bloat over time</div><div class="tl-sub">Deleted rows accumulate in indexes, degrading query performance</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">Requires a purge job</div><div class="tl-sub">Without scheduled hard deletion, the table grows unbounded — must be designed upfront</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">Enables restore</div><div class="tl-sub">User can recover accidentally deleted data within the retention window</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="section-block">
+    <div class="card">
+      <h3>Soft delete schema — production pattern</h3>
+      <div class="code">
+<span class="cm">-- Minimum viable soft delete columns</span><br>
+<span class="kw">ALTER TABLE</span> users <span class="kw">ADD COLUMN</span> deleted_at  <span class="nm">TIMESTAMPTZ</span> <span class="nm">NULL</span>;<br>
+<span class="kw">ALTER TABLE</span> users <span class="kw">ADD COLUMN</span> deleted_by  <span class="nm">UUID</span>        <span class="nm">NULL</span> <span class="kw">REFERENCES</span> users(id);<br>
+<span class="kw">ALTER TABLE</span> users <span class="kw">ADD COLUMN</span> purge_at    <span class="nm">TIMESTAMPTZ</span> <span class="nm">NULL</span>;<br><br>
+<span class="cm">-- Partial unique index: allow username reuse after deletion</span><br>
+<span class="kw">CREATE UNIQUE INDEX</span> uq_active_username<br>
+  <span class="kw">ON</span> users (LOWER(username))<br>
+  <span class="kw">WHERE</span> deleted_at <span class="kw">IS NULL</span>;<br><br>
+<span class="cm">-- Efficient purge job — only scans rows that need purging</span><br>
+<span class="kw">CREATE INDEX</span> idx_users_purge_at<br>
+  <span class="kw">ON</span> users (purge_at)<br>
+  <span class="kw">WHERE</span> purge_at <span class="kw">IS NOT NULL</span>;<br><br>
+<span class="cm">-- Every query that touches this table needs this filter</span><br>
+<span class="kw">SELECT</span> * <span class="kw">FROM</span> users <span class="kw">WHERE</span> deleted_at <span class="kw">IS NULL</span>;
+      </div>
+    </div>
+  </div>
+  <div class="demo">
+    <div class="demo-title">What happens in the database</div>
+    <div class="demo-sub">Compare the exact SQL and downstream effects of each approach.</div>
+    <div class="demo-actions">
+      <button class="btn" onclick="demoSoft()">Soft delete</button>
+      <button class="btn btn-danger" onclick="demoHard()">Hard delete</button>
+      <button class="btn" onclick="demoReset('d1','Click a button above.')">Reset</button>
+    </div>
+    <div class="demo-output" id="d1">Click a button above to see what happens.</div>
+  </div>
+</div>
+
+<!-- TAB 2: FK Strategies -->
+<div class="tab-content" id="t2">
+  <div class="section-header">
+    <div class="section-tag tag-purple">Foreign keys</div>
+    <h2>ON DELETE strategies</h2>
+    <p>When you delete a row, every other table with a foreign key pointing at it must react. You have four choices — and none of them are universally correct.</p>
+  </div>
+  <div class="section-block">
+    <div class="card">
+      <table class="ref-table">
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>What happens to child rows</th>
+            <th>When to use</th>
+            <th>Risk</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>CASCADE</td>
+            <td style="color:var(--red)">Child rows are automatically deleted along with the parent</td>
+            <td>Comments owned by a post. Sessions owned by a user. Truly dependent data with no meaning without the parent.</td>
+            <td style="color:var(--red)">Deletes can silently ripple through deep trees and wipe thousands of rows. Can hit lock timeouts.</td>
+          </tr>
+          <tr>
+            <td>RESTRICT</td>
+            <td style="color:var(--amber)">Deletion is refused if any child rows exist</td>
+            <td>Orders referencing products. Invoices referencing customers. You want to force explicit cleanup first.</td>
+            <td style="color:var(--amber)">Caller must delete children first. Adds complexity to application code. Easy to forget in bulk operations.</td>
+          </tr>
+          <tr>
+            <td>SET NULL</td>
+            <td style="color:var(--blue)">Child FK column is set to NULL. Child row survives as an orphan.</td>
+            <td>Audit logs referencing deleted users. Analytics events referencing deleted posts. Historical records that must survive.</td>
+            <td style="color:var(--blue)">Creates orphaned rows. Queries must handle NULL FK. Joins silently drop orphaned rows unless LEFT JOIN is used.</td>
+          </tr>
+          <tr>
+            <td>SET DEFAULT</td>
+            <td style="color:var(--muted)">Child FK set to a default value — usually a sentinel "deleted user" or "anonymous" record</td>
+            <td>Forum posts where you want to display "Deleted User" instead of hiding the content.</td>
+            <td style="color:var(--muted)">Requires a sentinel record to exist. Rare in practice — usually replaced by SET NULL with application-level display logic.</td>
+          </tr>
+          <tr>
+            <td>NO ACTION</td>
+            <td style="color:var(--muted)">Same as RESTRICT but deferred to end of transaction</td>
+            <td>When you need to delete parent and children in the same transaction without ordering constraints.</td>
+            <td style="color:var(--muted)">Deferred checking can obscure which operation actually caused the constraint violation.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="infobox infobox-amber">
+    <strong>The mixed strategy pattern</strong>
+    Most production systems use different strategies per relationship. A user deletion might CASCADE to sessions, SET NULL on audit logs, and RESTRICT on unpaid invoices — each relationship requires its own decision based on business rules.
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-blue">
+      <h3>Real example: deleting a user account</h3>
+      <div class="cascade-box hi">👤 <strong>User row deleted</strong></div>
+      <div class="cascade-indent">
+        <div class="cascade-box del">🔑 Sessions → CASCADE (delete)</div>
+        <div class="cascade-box del">🔔 Notifications → CASCADE (delete)</div>
+        <div class="cascade-box" style="border-color:rgba(245,158,11,0.3);background:var(--amber-dim);color:#fcd34d">📋 Audit logs → SET NULL (keep record)</div>
+        <div class="cascade-box" style="border-color:rgba(245,158,11,0.3);background:var(--amber-dim);color:#fcd34d">💬 Forum posts → SET NULL (show "Deleted User")</div>
+        <div class="cascade-box" style="border-color:rgba(239,68,68,0.3);background:var(--red-dim);color:#fca5a5">🧾 Unpaid invoices → RESTRICT (block deletion)</div>
+      </div>
+    </div>
+    <div class="card card-accent-red">
+      <h3>The soft delete FK problem</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Soft delete bypasses all ON DELETE rules. The row still exists, so FK constraints never fire. Cascade must be implemented in application code — which can fail partway through.</p>
+      <div class="infobox infobox-red" style="margin:0">
+        <strong>The core risk</strong>
+        If your application-level cascade loop fails at row 20 of 100, rows 1–20 are soft deleted but rows 21–100 are still active. The parent is gone but children are visible. Wrap the entire cascade in a single DB transaction.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 3: Cascade -->
+<div class="tab-content" id="t3">
+  <div class="section-header">
+    <div class="section-tag tag-amber">Cascade</div>
+    <h2>The cascade problem at scale</h2>
+    <p>A cascade delete looks instant. Behind the scenes it acquires row locks, fires triggers, and touches indexes across multiple tables — all inside a single transaction that blocks everything else.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-red">
+      <h3>What CASCADE actually does under load</h3>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">DELETE FROM accounts WHERE id = $1</div><div class="tl-sub">Transaction starts, row lock acquired on accounts row</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">DB scans child tables for matching FKs</div><div class="tl-sub">Every table with ON DELETE CASCADE is scanned — orders, sessions, posts, comments, notifications</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Row locks acquired on all matching children</div><div class="tl-sub">All child rows are locked simultaneously — other queries queue up waiting</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Child deletes fire recursively</div><div class="tl-sub">If comments have replies, replies have likes — the cascade goes as deep as the schema</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Transaction timeout risk</div><div class="tl-sub">For accounts with years of data, this transaction can run for minutes and hit lock_timeout</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-green">
+      <h3>Async cascade — the safe pattern at scale</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">For large trees, don't cascade synchronously. Soft delete the parent immediately, then process children in background batches.</p>
+      <div class="code" style="font-size:11px">
+<span class="cm">-- Step 1: instant response to user</span><br>
+<span class="kw">UPDATE</span> accounts <span class="kw">SET</span> deleted_at = <span class="nm">NOW</span>()<br>
+<span class="kw">WHERE</span> id = $1;<br><br>
+<span class="cm">-- Step 2: enqueue background job</span><br>
+<span class="kw">INSERT INTO</span> deletion_jobs<br>
+  (account_id, status, created_at)<br>
+<span class="kw">VALUES</span> ($1, <span class="st">'pending'</span>, <span class="nm">NOW</span>());<br><br>
+<span class="cm">-- Step 3: worker processes in batches</span><br>
+<span class="kw">UPDATE</span> posts <span class="kw">SET</span> deleted_at = <span class="nm">NOW</span>()<br>
+<span class="kw">WHERE</span> user_id = $1<br>
+  <span class="kw">AND</span> deleted_at <span class="kw">IS NULL</span><br>
+<span class="kw">LIMIT</span> <span class="nm">500</span>; <span class="cm">-- batched, not all at once</span>
+      </div>
+    </div>
+  </div>
+  <div class="grid3">
+    <div style="padding:12px;border-radius:10px;background:var(--green-dim);border:1px solid rgba(16,185,129,0.2);text-align:center">
+      <div style="font-size:11px;font-weight:600;color:var(--green);margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em">Account</div>
+      <span class="badge badge-green">Deleted ✓</span>
+    </div>
+    <div style="padding:12px;border-radius:10px;background:var(--green-dim);border:1px solid rgba(16,185,129,0.2);text-align:center">
+      <div style="font-size:11px;font-weight:600;color:var(--green);margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em">Posts 1–500</div>
+      <span class="badge badge-green">Deleted ✓</span>
+    </div>
+    <div style="padding:12px;border-radius:10px;background:var(--red-dim);border:1px solid rgba(239,68,68,0.3);text-align:center">
+      <div style="font-size:11px;font-weight:600;color:var(--red);margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em">Posts 501+</div>
+      <span class="badge badge-amber">Job failed — retry</span>
+    </div>
+  </div>
+  <p style="font-size:12px;color:var(--muted);margin-top:10px;text-align:center">Async cascade: parent deleted instantly, children processed in retryable batches. Partial failure is recoverable.</p>
+  <div class="infobox infobox-blue" style="margin-top:1.5rem">
+    <strong>Reconciliation job</strong>
+    Always run a daily reconciliation query to find orphaned children whose parent was deleted but whose own cascade job failed silently. Without this, orphans accumulate indefinitely and are never discovered until a user reports missing data.
+  </div>
+</div>
+
+<!-- TAB 4: Retention Window -->
+<div class="tab-content" id="t4">
+  <div class="section-header">
+    <div class="section-tag tag-amber">Retention window</div>
+    <h2>The retention window problem</h2>
+    <p>Soft delete with a time window introduces time as a design dimension. Records exist in limbo between deletion and permanent removal, creating a class of edge cases most teams don't plan for.</p>
+  </div>
+  <div class="svg-wrap">
+    <svg width="100%" viewBox="0 0 680 140" style="min-width:520px">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/>
+        </marker>
+      </defs>
+      <rect x="40" y="50" width="120" height="40" rx="8" fill="rgba(16,185,129,0.15)" stroke="rgba(16,185,129,0.4)" stroke-width="1"/>
+      <text x="100" y="75" text-anchor="middle" fill="#10b981" font-size="13" font-family="Inter" font-weight="600">Active</text>
+      <line x1="160" y1="70" x2="196" y2="70" stroke="#475569" stroke-width="1" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+      <text x="178" y="58" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Delete</text>
+      <rect x="196" y="50" width="288" height="40" rx="8" fill="rgba(245,158,11,0.12)" stroke="rgba(245,158,11,0.35)" stroke-width="1"/>
+      <text x="340" y="75" text-anchor="middle" fill="#f59e0b" font-size="13" font-family="Inter" font-weight="600">Soft deleted — retention window</text>
+      <line x1="484" y1="70" x2="520" y2="70" stroke="#475569" stroke-width="1" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+      <text x="502" y="58" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Purge</text>
+      <rect x="520" y="50" width="120" height="40" rx="8" fill="rgba(239,68,68,0.12)" stroke="rgba(239,68,68,0.35)" stroke-width="1"/>
+      <text x="580" y="75" text-anchor="middle" fill="#ef4444" font-size="13" font-family="Inter" font-weight="600">Hard deleted</text>
+      <text x="100" y="116" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Created / Active</text>
+      <text x="196" y="116" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Day 0</text>
+      <text x="340" y="116" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Days 1–N (configurable)</text>
+      <text x="580" y="116" text-anchor="middle" fill="#475569" font-size="11" font-family="Inter">Day N+1 — Gone</text>
+      <line x1="196" y1="90" x2="196" y2="106" stroke="#2d3748" stroke-width="0.5"/>
+      <line x1="484" y1="90" x2="484" y2="106" stroke="#2d3748" stroke-width="0.5"/>
+    </svg>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-red">
+      <h3>The silent data loss scenario</h3>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:1rem">User deletes a workspace on Day 1. Child records cascade-deleted with purge_at = Day 8. User restores workspace on Day 6. Children have 2 days left.</p>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Day 1 — Workspace deleted</div><div class="tl-sub">All child records get purge_at = Day 8</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Day 6 — Workspace restored</div><div class="tl-sub">Children still in trash — 2 days left</div></div>
+        <div class="tl-item"><div class="tl-dot gray"></div><div class="tl-label">Day 7 — No warning shown</div><div class="tl-sub">System shows no indication that children are expiring</div></div>
+        <div class="tl-item"><div class="tl-dot red"></div><div class="tl-label">Day 8 — Children purged</div><div class="tl-sub">Workspace exists but is permanently empty. No recovery.</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-amber">
+      <h3>Edge cases every system must answer</h3>
+      <div class="risk-row">
+        <div><div class="risk-label">Child purges before parent?</div><div class="risk-desc">Parent is restored after child's retention window already expired. Parent active, child gone permanently.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Legal retention conflict?</div><div class="risk-desc">Audit records must be retained for compliance, but the row they reference has been purged. FK is broken.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Purge job fails silently?</div><div class="risk-desc">Records never get hard deleted. Table grows forever. Storage costs spike. No one notices for months.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Double purge?</div><div class="risk-desc">Purge job processes same record twice due to a retry. Must be idempotent — second run is a no-op.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="demo">
+    <div class="demo-title">Simulate the retention window</div>
+    <div class="demo-sub">Drag to any day and see the exact system state.</div>
+    <div class="slider-row" style="margin-bottom:12px">
+      <span>Day</span>
+      <input type="range" min="0" max="10" value="0" step="1" id="day-slider" oninput="simDay(this.value)">
+      <span class="slider-val" id="day-label">0</span>
+    </div>
+    <div class="demo-output" id="day-out">Day 0: Record just created — active. Everything is fine.</div>
+  </div>
+</div>
+
+<!-- TAB 5: Distributed Systems -->
+<div class="tab-content" id="t5">
+  <div class="section-header">
+    <div class="section-tag tag-blue">Distributed systems</div>
+    <h2>Delete across distributed systems</h2>
+    <p>The database row is the easy part. Every system outside the database that holds state about this record must also be notified — and none of them share a transaction boundary with your DB.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-red">
+      <h3>Every system that must react</h3>
+      <div class="risk-row">
+        <div class="risk-icon">🗄</div>
+        <div><div class="risk-label">Primary database</div><div class="risk-desc">Row marked deleted. This is the only part inside your transaction. Everything else is a separate operation.</div></div>
+      </div>
+      <div class="risk-row">
+        <div class="risk-icon">📁</div>
+        <div><div class="risk-label">Object storage (S3 / GCS / Azure Blob)</div><div class="risk-desc">User avatars, file uploads, attachments — must be deleted separately. If DB succeeds but storage fails: orphaned files. If storage succeeds but DB rolls back: broken references.</div></div>
+      </div>
+      <div class="risk-row">
+        <div class="risk-icon">⚡</div>
+        <div><div class="risk-label">Cache (Redis / Memcached / CDN)</div><div class="risk-desc">Cached response still serves the deleted record until TTL expires. Must be actively invalidated on delete.</div></div>
+      </div>
+      <div class="risk-row">
+        <div class="risk-icon">🔍</div>
+        <div><div class="risk-label">Search index (Elasticsearch / Typesense / Algolia)</div><div class="risk-desc">Document must be removed separately. Until it is, deleted records appear in search results.</div></div>
+      </div>
+      <div class="risk-row">
+        <div class="risk-icon">📨</div>
+        <div><div class="risk-label">Message queues / event streams</div><div class="risk-desc">Pending jobs referencing this record are already in the queue. They will attempt to process a deleted entity and fail unless you handle tombstones.</div></div>
+      </div>
+      <div class="risk-row">
+        <div class="risk-icon">🔗</div>
+        <div><div class="risk-label">Webhooks / downstream services</div><div class="risk-desc">External systems subscribed to this entity must be notified. A delete event must be published so downstream consumers can clean up their own state.</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-green">
+      <h3>The outbox pattern — safe async cleanup</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Write cleanup tasks atomically with the DB delete. Process them independently with retries. This guarantees at-least-once delivery.</p>
+      <div class="code" style="font-size:11px">
+<span class="cm">-- All in one transaction</span><br>
+<span class="kw">BEGIN</span>;<br><br>
+<span class="kw">UPDATE</span> users <span class="kw">SET</span> deleted_at = <span class="nm">NOW</span>() <span class="kw">WHERE</span> id = $1;<br><br>
+<span class="kw">INSERT INTO</span> outbox_events (type, payload) <span class="kw">VALUES</span><br>
+  (<span class="st">'user.deleted'</span>, <span class="st">'{"user_id":"..."}'</span>),<br>
+  (<span class="st">'cache.invalidate'</span>, <span class="st">'{"key":"user:..."}'</span>),<br>
+  (<span class="st">'storage.delete'</span>, <span class="st">'{"prefix":"users/..."}'</span>),<br>
+  (<span class="st">'search.remove'</span>, <span class="st">'{"index":"users","id":"..."}'</span>);<br><br>
+<span class="kw">COMMIT</span>;<br><br>
+<span class="cm">-- Background worker polls outbox_events</span><br>
+<span class="cm">-- Retries on failure — each job is idempotent</span>
+      </div>
+      <div class="infobox infobox-green" style="margin:1rem 0 0">
+        <strong>Idempotency is non-negotiable</strong>
+        Every cleanup job must produce the same result whether run once or ten times. Deleting a file that is already gone must return success, not an error.
+      </div>
+    </div>
+  </div>
+  <div class="section-block">
+    <div class="card card-accent-orange">
+      <h3>Tombstone records in event-driven systems</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">In Kafka and other event streams, you cannot delete a past event. Instead you publish a <strong style="color:var(--orange)">tombstone</strong> — a record with the same key but a null payload — which signals to consumers that this entity no longer exists.</p>
+      <div class="grid2" style="margin:0">
+        <div>
+          <div class="code" style="font-size:11px">
+<span class="cm">// Normal event</span><br>
+{<br>
+  key: <span class="st">"user-123"</span>,<br>
+  value: { id: <span class="st">"123"</span>, name: <span class="st">"Alice"</span> }<br>
+}
+          </div>
+        </div>
+        <div>
+          <div class="code" style="font-size:11px">
+<span class="cm">// Tombstone event (signals deletion)</span><br>
+{<br>
+  key: <span class="st">"user-123"</span>,<br>
+  value: <span class="nm">null</span>  <span class="cm">// null = deleted</span><br>
+}
+          </div>
+        </div>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-top:1rem">Kafka log compaction retains the tombstone until it has propagated to all consumers, then removes it from the log. Consumers that see a null value must delete their local copy of that entity.</p>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 6: Restore -->
+<div class="tab-content" id="t6">
+  <div class="section-header">
+    <div class="section-tag tag-green">Restore</div>
+    <h2>Restore is delete in reverse — but harder</h2>
+    <p>Every assumption you made at deletion time must be re-validated on restore. The world has changed during the retention window.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-blue">
+      <h3>Restore validation checklist</h3>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">Name / slug conflict check</div><div class="tl-sub">A new record with the same unique identifier may have been created during the deletion window. Cannot restore without resolving the conflict.</div></div>
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">Parent existence check</div><div class="tl-sub">Cannot restore a child record if its parent has been hard purged. Parent must be active before child can be restored.</div></div>
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">Expiry window check</div><div class="tl-sub">Children may have less time remaining than the parent. Some may already be permanently gone. Surface this to the user before they confirm.</div></div>
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">External reactivation</div><div class="tl-sub">Cache must be warmed, search index updated, downstream services notified. All outside the DB transaction.</div></div>
+        <div class="tl-item"><div class="tl-dot blue"></div><div class="tl-label">Atomic transaction</div><div class="tl-sub">Parent + children restore must be one transaction. Partial restore — parent active, some children still deleted — is a worse state than no restore.</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-green">
+      <h3>The restore decision</h3>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:1rem">When a user restores a parent entity, what happens to its deleted children?</p>
+      <div class="option-card">
+        <div class="option-label">Option A — Restore parent only</div>
+        <div class="option-desc">Children remain in trash, continue ticking toward purge. User must restore each one individually. Risk: user forgets — children are silently purged with no warning.</div>
+      </div>
+      <div class="option-card">
+        <div class="option-label">Option B — Cascade restore</div>
+        <div class="option-desc">All children restored automatically in one transaction. Simple UX but can be surprising if the user intentionally deleted specific children before deleting the parent.</div>
+      </div>
+      <div class="option-card rec">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+          <div class="option-label" style="color:var(--blue)">Option C — Smart preflight prompt</div>
+          <span class="badge badge-blue">Recommended</span>
+        </div>
+        <div class="option-desc">Query deleted children count and expiry urgency before showing the modal. Let the user choose with full information. If 0 children — skip modal entirely and restore directly.</div>
+      </div>
+    </div>
+  </div>
+  <div class="demo">
+    <div class="demo-title">Restore flow simulation</div>
+    <div class="demo-sub">A workspace with 3 deleted child resources. Resource C expires in 36 hours.</div>
+    <div class="demo-actions">
+      <button class="btn" onclick="restoreOnly()">Restore parent only</button>
+      <button class="btn btn-success" onclick="restoreAll()">Restore parent + all children</button>
+      <button class="btn" onclick="demoReset('restore-out','Choose a strategy to see what happens.')">Reset</button>
+    </div>
+    <div class="demo-output" id="restore-out">Choose a strategy to see what happens.</div>
+  </div>
+</div>
+
+<!-- TAB 7: Concurrency -->
+<div class="tab-content" id="t7">
+  <div class="section-header">
+    <div class="section-tag tag-purple">Concurrency</div>
+    <h2>Delete under concurrent load</h2>
+    <p>Multiple processes may attempt to act on the same record simultaneously. Without explicit locking strategies, each race condition produces a different kind of corruption — often silent.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-purple">
+      <h3>Race conditions to handle</h3>
+      <div class="risk-row">
+        <div><div class="risk-label">Double delete</div><div class="risk-desc">Two requests delete the same record simultaneously. The second finds the row already deleted. Must return 200, not 404 or 500 — deleting a deleted thing is a no-op by design.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Read during delete</div><div class="risk-desc">Process A is reading a record. Process B deletes it mid-read. Depending on isolation level, A may see the record in an intermediate state.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Restore vs purge job collision</div><div class="risk-desc">User clicks restore at the same moment the purge job picks up the record. Without a lock, both succeed and the record ends up in an undefined state.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Bulk delete under active write load</div><div class="risk-desc">Deleting thousands of records while other processes are actively writing to those rows. Row-level locking prevents corruption but causes cascading queued waits.</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-green">
+      <h3>Solutions</h3>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">Idempotent soft delete</div><div class="tl-sub"><code style="font-family:var(--mono);font-size:11px">WHERE deleted_at IS NULL</code> — if already deleted, 0 rows affected. Return success either way.</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">Optimistic locking</div><div class="tl-sub">Include a version or expected state in the UPDATE condition. 0 rows updated means a concurrent operation got there first.</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">SKIP LOCKED for batch jobs</div><div class="tl-sub">Purge job skips rows locked by other transactions — allows multiple workers without collisions.</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">NOWAIT for user actions</div><div class="tl-sub">Restore fails immediately if the row is locked. Return 409 Conflict — better than waiting indefinitely.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="section-block">
+    <div class="card">
+      <h3>The restore vs purge locking pattern</h3>
+      <div class="code">
+<span class="cm">-- Purge job: process rows no one else is touching right now</span><br>
+<span class="kw">SELECT</span> id <span class="kw">FROM</span> records<br>
+  <span class="kw">WHERE</span> purge_at &lt;= <span class="nm">NOW</span>() <span class="kw">AND</span> deleted_at <span class="kw">IS NOT NULL</span><br>
+  <span class="kw">FOR UPDATE SKIP LOCKED</span><br>
+  <span class="kw">LIMIT</span> <span class="nm">500</span>;<br><br>
+<span class="cm">-- Restore endpoint: acquire lock or fail immediately</span><br>
+<span class="kw">SELECT</span> id <span class="kw">FROM</span> records<br>
+  <span class="kw">WHERE</span> id = $<span class="nm">1</span> <span class="kw">AND</span> deleted_at <span class="kw">IS NOT NULL</span><br>
+  <span class="kw">FOR UPDATE NOWAIT</span>;<br><br>
+<span class="cm">-- If purge job locked it first → NOWAIT raises immediately</span><br>
+<span class="cm">-- Catch the error, return HTTP 409 Conflict to the user</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 8: GDPR & Analytics -->
+<div class="tab-content" id="t8">
+  <div class="section-header">
+    <div class="section-tag tag-orange">GDPR & Analytics</div>
+    <h2>The legal and analytics dimensions</h2>
+    <p>Delete is not just a technical operation. Two forces pull in opposite directions: privacy law demands you erase personal data, and analytics integrity demands you never delete historical events.</p>
+  </div>
+  <div class="grid2">
+    <div class="card card-accent-orange">
+      <h3>GDPR — Right to Erasure</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Under GDPR Article 17, users have the right to request deletion of their personal data. This is not optional. Non-compliance carries fines up to €20M or 4% of global annual turnover.</p>
+      <div class="timeline">
+        <div class="tl-item"><div class="tl-dot orange" style="border-color:var(--orange);background:var(--orange-dim)"></div><div class="tl-label">Not just a database delete</div><div class="tl-sub">Personal data exists in backups, logs, analytics events, third-party integrations, email systems, and CDN caches — all must be addressed</div></div>
+        <div class="tl-item"><div class="tl-dot orange" style="border-color:var(--orange);background:var(--orange-dim)"></div><div class="tl-label">30-day response window</div><div class="tl-sub">You must complete erasure within 30 days of the request. This requires a systematic inventory of where personal data lives</div></div>
+        <div class="tl-item"><div class="tl-dot amber"></div><div class="tl-label">Conflict with audit requirements</div><div class="tl-sub">Financial records and audit logs often must be retained for 7+ years. Erasure applies to personal data within those records, not the records themselves</div></div>
+        <div class="tl-item"><div class="tl-dot green"></div><div class="tl-label">Pseudonymisation as a solution</div><div class="tl-sub">Replace personally identifiable fields with a placeholder ("Deleted User"). The record survives for audit integrity. The person is gone.</div></div>
+      </div>
+    </div>
+    <div class="card card-accent-blue">
+      <h3>Analytics — Never delete events</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Analytics tables record things that <em>happened</em>. A purchase happened. A login happened. A page was viewed. These are facts — they cannot be unmade by deleting the user who performed them.</p>
+      <div class="risk-row">
+        <div><div class="risk-label">Events are append-only by nature</div><div class="risk-desc">An event log is a historical record. Deleting from it is the equivalent of shredding a company's financial records because an employee left.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">FK on analytics = SET NULL</div><div class="risk-desc">Set user_id to NULL on deletion. The event record survives. Aggregate queries still work. Personal identity is removed without destroying history.</div></div>
+      </div>
+      <div class="risk-row">
+        <div><div class="risk-label">Separate PII from behaviour</div><div class="risk-desc">Store user behaviour (events) separately from user identity (profile). When a user is deleted, drop the identity table row. The behaviour table needs only an anonymised ID.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="section-block">
+    <div class="card card-accent-orange">
+      <h3>GDPR-safe deletion — pseudonymisation pattern</h3>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:1rem">Instead of deleting the user row and breaking all references, overwrite personal fields with anonymised placeholders. The record survives for audit and analytics. The person is erased.</p>
+      <div class="code">
+<span class="cm">-- Step 1: anonymise PII in place (not a hard delete)</span><br>
+<span class="kw">UPDATE</span> users <span class="kw">SET</span><br>
+  name         = <span class="st">'Deleted User'</span>,<br>
+  email        = <span class="st">'deleted-'</span> || id || <span class="st">'@deleted.invalid'</span>,<br>
+  phone        = <span class="nm">NULL</span>,<br>
+  avatar_url   = <span class="nm">NULL</span>,<br>
+  address      = <span class="nm">NULL</span>,<br>
+  deleted_at   = <span class="nm">NOW</span>(),<br>
+  erasure_at   = <span class="nm">NOW</span>()<br>
+<span class="kw">WHERE</span> id = $1;<br><br>
+<span class="cm">-- Step 2: delete actual files from object storage</span><br>
+<span class="cm">-- (avatars, uploaded documents, etc.)</span><br><br>
+<span class="cm">-- Step 3: analytics rows survive — user_id still points</span><br>
+<span class="cm">-- to the row, but no PII is accessible there anymore</span><br><br>
+<span class="cm">-- Step 4: log the erasure request for compliance audit</span><br>
+<span class="kw">INSERT INTO</span> erasure_log (user_id, requested_at, completed_at)<br>
+<span class="kw">VALUES</span> ($1, $2, <span class="nm">NOW</span>());
+      </div>
+    </div>
+  </div>
+  <div class="infobox infobox-orange">
+    <strong>Backup problem</strong>
+    Automated database backups retain deleted personal data. GDPR requires you to address this. Common approaches: document a backup retention policy that is shorter than the erasure window, or implement backup-level anonymisation on restoration. There is no universally agreed solution — document your approach and get legal sign-off.
+  </div>
+</div>
+
+</main>
+
+<footer>
+  <div class="footer-inner">
+    <div class="footer-title">Delete System Design</div>
+    <div class="footer-sub">A complete reference for engineers building production-grade deletion systems.</div>
+    <div class="footer-links">
+      <span class="footer-link" onclick="showTabI(0)">Hard vs Soft</span>
+      <span class="footer-link" onclick="showTabI(1)">FK Strategies</span>
+      <span class="footer-link" onclick="showTabI(2)">Cascade</span>
+      <span class="footer-link" onclick="showTabI(3)">Retention Window</span>
+      <span class="footer-link" onclick="showTabI(4)">Distributed Systems</span>
+      <span class="footer-link" onclick="showTabI(5)">Restore</span>
+      <span class="footer-link" onclick="showTabI(6)">Concurrency</span>
+      <span class="footer-link" onclick="showTabI(7)">GDPR & Analytics</span>
+    </div>
+    <div class="footer-copy">Built for engineers who've been burned by a DELETE query.</div>
+  </div>
+</footer>
+
+<script>
+const TABS=['t1','t2','t3','t4','t5','t6','t7','t8'];
+function showTab(id,el){
+  TABS.forEach(t=>document.getElementById(t).classList.remove('active'));
+  document.querySelectorAll('.nav-link').forEach(l=>l.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  if(el)el.classList.add('active');
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function showTabI(i){
+  const links=document.querySelectorAll('.nav-link');
+  showTab(TABS[i],links[i]);
+}
+function demoReset(id,msg){document.getElementById(id).textContent=msg;}
+
+function demoSoft(){
+  document.getElementById('d1').innerHTML=
+    '<span class="info">UPDATE</span> users <span class="info">SET</span>\n'+
+    '  deleted_at = NOW(),\n'+
+    '  deleted_by = $2,\n'+
+    '  purge_at   = NOW() + INTERVAL \'30 days\'\n'+
+    '<span class="info">WHERE</span> id = $1 <span class="info">AND</span> deleted_at <span class="info">IS NULL</span>\n\n'+
+    '<span class="ok">→ Row still exists — FK references intact</span>\n'+
+    '<span class="ok">→ Unique index allows username reuse immediately</span>\n'+
+    '<span class="ok">→ Excluded from WHERE deleted_at IS NULL queries</span>\n'+
+    '<span class="ok">→ Available in Trash for 30 days</span>\n'+
+    '<span class="ok">→ Restore possible within retention window</span>';
+}
+function demoHard(){
+  document.getElementById('d1').innerHTML=
+    '<span class="err">DELETE FROM</span> users <span class="err">WHERE</span> id = $1\n\n'+
+    '<span class="err">→ Row gone permanently — no recovery</span>\n'+
+    '<span class="err">→ Sessions table: FK violation or CASCADE delete</span>\n'+
+    '<span class="err">→ Orders table: FK violation (user_id now missing)</span>\n'+
+    '<span class="err">→ Audit logs: FK broken — compliance risk</span>\n'+
+    '<span class="err">→ Analytics: historical events now reference a ghost ID</span>\n'+
+    '<span class="warn">→ Object storage files: still exist — orphaned forever</span>';
+}
+
+function simDay(v){
+  document.getElementById('day-label').textContent=v;
+  const s={
+    0:'Day 0: Record created — deleted_at IS NULL. All queries return it normally.',
+    1:'Day 1: User triggered deletion.\n→ deleted_at = NOW(), purge_at = Day 31\n→ Excluded from active queries\n→ Cache invalidated, search index removal queued\n→ Restorable from Trash',
+    2:'Day 2: In Trash. purge_at in 29 days. Restorable.',
+    3:'Day 3: In Trash. purge_at in 28 days. Restorable.',
+    5:'Day 5: In Trash. purge_at in 26 days. A good system sends a reminder email around now.',
+    7:'Day 7: In Trash. purge_at in 24 days. Still restorable.',
+    8:'⚠ Day 8: Parent entity restored — this child record still has 23 days left.\nIf user does not notice: child will be purged while parent is active.',
+    9:'⚠ Day 9: 22 days left. No warning shown to user. Ticking silently.',
+    10:'Day 10: Purge job has been running daily. This record is on the list.\n→ Hard DELETE executed\n→ Object storage files removed\n→ Search index document deleted\n→ No recovery possible from this point'
+  };
+  document.getElementById('day-out').textContent=s[v]||('Day '+v+': Record in Trash. '+Math.max(0,31-v)+' days until purge.');
+}
+
+function restoreOnly(){
+  document.getElementById('restore-out').innerHTML=
+    '<span class="ok">✓ Workspace → deleted_at = NULL, active</span>\n\n'+
+    '<span class="warn">Child resource A: still deleted, 4 days left</span>\n'+
+    '<span class="warn">Child resource B: still deleted, 4 days left</span>\n'+
+    '<span class="err">Child resource C: still deleted, 36 hours left ⚠</span>\n\n'+
+    '<span class="warn">Warning banner required on workspace page:</span>\n'+
+    '<span class="warn">"3 resources still in Trash — Resource C expires in 36 hours"</span>\n'+
+    '<span class="warn">Without this banner: silent data loss guaranteed.</span>';
+}
+function restoreAll(){
+  document.getElementById('restore-out').innerHTML=
+    '<span class="info">BEGIN TRANSACTION</span>\n'+
+    '<span class="ok">→ Workspace → deleted_at = NULL ✓</span>\n'+
+    '<span class="ok">→ Resource A → deleted_at = NULL ✓</span>\n'+
+    '<span class="ok">→ Resource B → deleted_at = NULL ✓</span>\n'+
+    '<span class="ok">→ Resource C → deleted_at = NULL ✓</span>\n'+
+    '<span class="info">COMMIT</span>\n\n'+
+    '<span class="ok">Atomic — all succeed or all roll back.</span>\n'+
+    '<span class="ok">Cache invalidation and search re-index queued via outbox.</span>';
+}
+</script>
+</body>
+</html>
